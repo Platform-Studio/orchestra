@@ -345,7 +345,7 @@ def _cron_matches_between(
     """Check if a cron expression matched at any point between last_tick and now.
 
     Supports standard 5-field cron: minute hour day_of_month month day_of_week
-    Uses simple matching (no ranges/lists/steps, just * and exact values).
+    Supports wildcards, wildcard steps, exact values, and inclusive numeric ranges.
     """
     parts = cron_expr.strip().split()
     if len(parts) != 5:
@@ -383,6 +383,9 @@ def _cron_field_matches(field_val: int, pattern: str) -> bool:
             return False
         return step > 0 and field_val % step == 0
     try:
+        start, separator, end = pattern.partition("-")
+        if separator:
+            return int(start) <= field_val <= int(end)
         return int(pattern) == field_val
     except ValueError:
         return False

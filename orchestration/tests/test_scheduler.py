@@ -103,6 +103,15 @@ class TestCronMatching:
             "0 18 * * 0", winter_base, winter_now, "America/Los_Angeles"
         ) is True
 
+    @pytest.mark.parametrize(("monday", "utc_hour"), [(datetime(2026, 8, 31), 17), (datetime(2026, 12, 7), 18)])
+    def test_weekday_range_matches_local_morning_only(self, monday, utc_hour):
+        first = monday.replace(hour=utc_hour, tzinfo=timezone.utc)
+        for day in range(7):
+            now = first + timedelta(days=day)
+            assert _cron_matches_between(
+                "0 10 * * 1-5", now - timedelta(minutes=1), now, "America/Los_Angeles"
+            ) is (day < 5)
+
 
 # ── Task filter matching ────────────────────────────────────────────
 

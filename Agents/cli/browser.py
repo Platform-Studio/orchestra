@@ -13,6 +13,7 @@ Usage:
     browser.py html SESSION [--selector SEL]        Get page HTML
     browser.py text SESSION [--selector SEL]        Get visible text
     browser.py click SESSION SELECTOR               Click an element
+    browser.py upload SESSION SELECTOR FILE         Attach a local file to a file input
     browser.py type SESSION SELECTOR TEXT            Enter text in a field
     browser.py press SESSION KEY                    Press a key (Enter, Tab, etc)
     browser.py select SESSION SELECTOR VALUE        Select dropdown option
@@ -34,7 +35,7 @@ The server auto-starts on first 'open' and persists until 'server-stop'.
 Each session is an isolated browser context with its own cookies/storage.
 
 Requirements:
-    pip install --upgrade "playwright==1.59.0"
+    python -m pip install -e ".[browser]"  # from the Orchestra checkout
     python -m playwright install chromium
 """
 
@@ -655,6 +656,15 @@ class BrowserManager:
         page.click(params["selector"], timeout=DEFAULT_TIMEOUT)
         return {"clicked": params["selector"], "url": page.url}
 
+    def cmd_upload(self, params):
+        page = self._page(params)
+        path = Path(params["path"])
+        if not path.is_file():
+            raise ValueError(f"Upload file is missing or not a regular file: {path}")
+        selector = params["selector"]
+        page.locator(selector).set_input_files(path, timeout=DEFAULT_TIMEOUT)
+        return {"attached": path.name, "selector": selector}
+
     def cmd_type(self, params):
         page = self._page(params)
         sel = params["selector"]
@@ -899,6 +909,11 @@ def main():
     p.add_argument("session", help="Session ID")
     p.add_argument("selector", help="CSS selector")
 
+    p = sub.add_parser("upload", help="Attach a local file to a file input")
+    p.add_argument("session", help="Session ID")
+    p.add_argument("selector", help="Selector matching one file input")
+    p.add_argument("file", type=Path, help="Local file to attach")
+
     p = sub.add_parser("type", help="Enter text in a field")
     p.add_argument("session", help="Session ID")
     p.add_argument("selector", help="CSS selector")
@@ -1104,6 +1119,11 @@ def main():
         params["session"] = args.session
         params["selector"] = args.selector
 
+    elif cmd == "upload":
+        params["session"] = args.session
+        params["selector"] = args.selector
+        params["path"] = str(args.file.absolute())
+
     elif cmd == "type":
         params["session"] = args.session
         params["selector"] = args.selector
@@ -1181,6 +1201,8 @@ def main():
     # ── Output ──
     if args.json:
         print(json.dumps(result, indent=2))
+        if cmd == "upload" and "error" in result:
+            sys.exit(1)
         return
 
     if "error" in result:
@@ -1213,6 +1235,9 @@ def main():
     elif cmd == "click":
         print(f"Clicked: {result['clicked']}")
         print(f"URL:     {result['url']}")
+
+    elif cmd == "upload":
+        print(f"Attached {result['attached']} to {result['selector']}")
 
     elif cmd == "type":
         print(f"Typed {result['typed']} chars into {result['selector']}")

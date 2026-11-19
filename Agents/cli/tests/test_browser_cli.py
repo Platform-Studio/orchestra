@@ -1,10 +1,76 @@
 from importlib.util import module_from_spec, spec_from_file_location
+import json
+import os
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 import sys
+import time
+
+import pytest
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "browser.py"
+
+
+def test_upload_attaches_file_in_existing_session_without_submitting(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        if not Path(runtime.chromium.executable_path).is_file():
+            pytest.skip("Install Playwright Chromium to run the browser CLI integration test")
+
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    caller_dir = tmp_path / "caller"
+    caller_dir.mkdir()
+    (caller_dir / "test file.txt").write_text("attachment contents", encoding="utf-8")
+    env = dict(os.environ, TMPDIR=str(server_dir), TEMP=str(server_dir), TMP=str(server_dir))
+    command = [sys.executable, str(MODULE_PATH)]
+
+    def run(*args):
+        return subprocess.run(
+            [*command, "--json", *args], cwd=caller_dir, env=env,
+            capture_output=True, text=True, timeout=15,
+        )
+
+    with subprocess.Popen([*command, "_server", "--headless"], cwd=server_dir, env=env) as server:
+        try:
+            deadline = time.monotonic() + 10
+            while not (server_dir / "browser_server.json").exists():
+                assert server.poll() is None, "Browser CLI server exited during startup"
+                assert time.monotonic() < deadline, "Browser CLI server did not start"
+                time.sleep(0.05)
+
+            opened = run("open", "about:blank")
+            assert opened.returncode == 0, opened.stderr
+            session = json.loads(opened.stdout)["session"]
+            prepared = run("eval", session, """() => {
+                document.body.innerHTML = '<form><input type="file" hidden></form>';
+                window.submitted = false;
+                document.querySelector('form').onsubmit = e => {
+                    e.preventDefault();
+                    window.submitted = true;
+                };
+            }""")
+            assert prepared.returncode == 0 and "error" not in json.loads(prepared.stdout)
+
+            missing = run("upload", session, "input[type=file]", "missing.txt")
+            assert missing.returncode == 1
+            assert "missing or not a regular file" in json.loads(missing.stdout)["error"]
+
+            attached = run("upload", session, "input[type=file]", "test file.txt")
+            assert attached.returncode == 0, attached.stdout + attached.stderr
+            assert json.loads(attached.stdout) == {"attached": "test file.txt", "selector": "input[type=file]"}
+            result = run("eval", session, """async () => {
+                const file = document.querySelector('input').files[0];
+                return { name: file.name, contents: await file.text(), submitted: window.submitted };
+            }""")
+            assert json.loads(result.stdout)["result"] == {
+                "name": "test file.txt", "contents": "attachment contents", "submitted": False,
+            }
+        finally:
+            if server.poll() is None:
+                server.terminate()
 
 
 def _load_browser_module():

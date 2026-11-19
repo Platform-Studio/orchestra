@@ -4830,39 +4830,24 @@ async function archiveTask(taskId) {
 }
 
 // ── Triggers modal ──────────────────────────────────────────────
-function cronToHuman(expr) {
+function cronToHuman(expr, timezone) {
   const p = expr.trim().split(/\s+/);
   if (p.length !== 5) return expr;
   const [min, hr, dom, mon, dow] = p;
   const all = v => v === '*';
   const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-  const monNames = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-
-  // Convert UTC hour:minute to local time string with GMT offset
-  function utcTimeToLocal(utcHr, utcMin) {
-    const now = new Date();
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), +utcHr, +utcMin));
-    const localHr = d.getHours();
-    const localMin = String(d.getMinutes()).padStart(2, '0');
-    const offMin = -d.getTimezoneOffset();
-    const offSign = offMin >= 0 ? '+' : '-';
-    const absOff = Math.abs(offMin);
-    const offHr = Math.floor(absOff / 60);
-    const offM = absOff % 60;
-    const gmt = offM ? `GMT${offSign}${offHr}:${String(offM).padStart(2,'0')}` : `GMT${offSign}${offHr}`;
-    return `${localHr}:${localMin} (${gmt})`;
-  }
-
+  const zone = timezone || 'UTC';
+  const time = `${hr.padStart(2, '0')}:${min.padStart(2, '0')} (${zone})`;
   if (all(min) && all(hr) && all(dom) && all(mon) && all(dow)) return 'Every minute';
-  if (!all(min) && all(hr) && all(dom) && all(mon) && all(dow))
+  if (/^\d+$/.test(min) && all(hr) && all(dom) && all(mon) && all(dow))
     return min === '0' ? 'Every hour' : `Every hour at :${min.padStart(2,'0')}`;
-  if (!all(min) && !all(hr) && all(dom) && all(mon) && all(dow))
-    return `Daily at ${utcTimeToLocal(hr, min)}`;
-  if (!all(min) && !all(hr) && all(dom) && all(mon) && !all(dow))
-    return `${dayNames[+dow] || dow}s at ${utcTimeToLocal(hr, min)}`;
-  if (!all(min) && !all(hr) && !all(dom) && all(mon) && all(dow))
-    return `${dom}${ordSuffix(+dom)} of every month at ${utcTimeToLocal(hr, min)}`;
-  return expr;
+  if (/^\d+$/.test(min) && /^\d+$/.test(hr) && all(mon)) {
+    if (all(dom) && all(dow)) return `Daily at ${time}`;
+    if (all(dom) && dow === '1-5') return `Monday through Friday at ${time}`;
+    if (all(dom) && /^[0-6]$/.test(dow)) return `${dayNames[+dow]}s at ${time}`;
+    if (/^\d+$/.test(dom) && all(dow)) return `${dom}${ordSuffix(+dom)} of every month at ${time}`;
+  }
+  return `${expr} (${zone})`;
 }
 function ordSuffix(n) {
   const s = ['th','st','nd','rd'];
@@ -4899,7 +4884,7 @@ function showTriggers() {
           ? ` (all unlocked tasks)`
           : ` (first unlocked task)`;
       } else if (t.on_schedule) {
-        typeLabel = `Schedule: ${esc(cronToHuman(t.on_schedule))}`;
+        typeLabel = `Schedule: ${esc(cronToHuman(t.on_schedule, t.timezone))}`;
         if (t.filter) typeLabel += ` (filter: ${esc(JSON.stringify(t.filter))})`;
       } else if (t.on_email) {
         const recipient = t.on_email.recipient || '?';

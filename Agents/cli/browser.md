@@ -5,11 +5,13 @@ Drive a real Google Chrome browser from the command line. Sessions persist betwe
 ## Setup
 
 ```bash
-pip install -e ".[browser]"
+python -m pip install -e ".[browser]"
 python -m playwright install chromium
 ```
 
 If Google Chrome is installed on the machine, the tool will use it. Otherwise it falls back to Playwright's bundled Chromium.
+
+After upgrading Playwright, install its matching Chromium build with the same Python interpreter that runs the CLI. If a browser server was already running, restart it after closing any sessions you want to keep open during the upgrade.
 
 ## Architecture
 
@@ -127,6 +129,9 @@ python3 Agents/cli/browser.py html a1b2c3d4 --selector "div.results" --inner
 # Click:
 python3 Agents/cli/browser.py click a1b2c3d4 "button.submit"
 
+# Attach a local file to an existing file input (which may be hidden):
+python3 Agents/cli/browser.py upload a1b2c3d4 "input[type=file]" ./report.pdf
+
 # Type text into a field (clears field first):
 python3 Agents/cli/browser.py type a1b2c3d4 "input#email" "user@example.com"
 
@@ -140,6 +145,8 @@ python3 Agents/cli/browser.py press a1b2c3d4 Enter
 # Select dropdown option:
 python3 Agents/cli/browser.py select a1b2c3d4 "select#state" "Texas"
 ```
+
+For `upload`, use a selector that matches exactly one file input. Relative paths are resolved from the directory where you run the command. This sets the chosen file without clicking a button or submitting the form; verify the site's preview or upload status separately. The command exits nonzero on failure, including with `--json`. If an older Browser CLI server is still running, restart it after finishing its open sessions so it can recognize `upload`.
 
 ### Wait for elements
 

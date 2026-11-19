@@ -393,6 +393,9 @@ orc trigger create WORKSTREAM_ID --on-state "Done" --action run_command --comman
 # Schedule-based trigger: runs every minute on matching tasks
 orc trigger create WORKSTREAM_ID --on-schedule "* * * * *" --action run_command --command "echo tick"
 
+# Schedule-based trigger: weekdays at 10 a.m. Pacific, including daylight saving changes
+orc trigger create WORKSTREAM_ID --on-schedule "0 10 * * 1-5" --timezone America/Los_Angeles --action run_command --command "echo tick"
+
 # Email-based trigger: dispatches an agent when a new inbound thread arrives
 orc trigger create WORKSTREAM_ID --on-email-recipient "build@mail.example.com" --on-email-event new_thread --action run_agent --agent email_triage_agent
 
