@@ -4301,6 +4301,7 @@ async function showTaskDetail(taskId, opts = {}) {
         <div id="attachment-preview-path" class="attachment-preview-path"></div>
       </div>
       <div class="attachment-preview-actions">
+        <button id="attachment-preview-open-browser" class="attachment-open-link hidden" type="button">Open in Browser</button>
         <button id="attachment-preview-open" class="attachment-open-link hidden" type="button">Open in VS Code</button>
         <button id="attachment-preview-close" class="attachment-preview-close" type="button">Close</button>
       </div>
@@ -4705,6 +4706,7 @@ async function showTaskDetail(taskId, opts = {}) {
   const previewEl = content.querySelector('#attachment-preview');
   const previewPathEl = content.querySelector('#attachment-preview-path');
   const previewContentEl = content.querySelector('#attachment-preview-content');
+  const previewOpenBrowserEl = content.querySelector('#attachment-preview-open-browser');
   const previewOpenEl = content.querySelector('#attachment-preview-open');
   const previewCloseBtn = content.querySelector('#attachment-preview-close');
   let currentPreviewAttachmentPath = '';
@@ -4746,6 +4748,9 @@ async function showTaskDetail(taskId, opts = {}) {
       previewContentEl.innerHTML = '';
       previewContentEl.className = 'attachment-preview-content';
     }
+    if (previewOpenBrowserEl) {
+      previewOpenBrowserEl.classList.add('hidden');
+    }
     if (previewOpenEl) {
       previewOpenEl.classList.add('hidden');
       previewOpenEl.disabled = false;
@@ -4755,6 +4760,15 @@ async function showTaskDetail(taskId, opts = {}) {
 
   if (previewCloseBtn) {
     previewCloseBtn.addEventListener('click', hideAttachmentPreview);
+  }
+
+  if (previewOpenBrowserEl) {
+    previewOpenBrowserEl.addEventListener('click', () => {
+      const path = currentPreviewAttachmentPath;
+      if (!path) return;
+      const qs = `?path=${encodeURIComponent(path)}&workstream_id=${encodeURIComponent(task.workstream_id || '')}`;
+      window.open('/api/artifact/raw' + qs, '_blank', 'noopener,noreferrer');
+    });
   }
 
   if (previewOpenEl) {
@@ -4781,6 +4795,9 @@ async function showTaskDetail(taskId, opts = {}) {
       previewEl.classList.remove('hidden');
       previewPathEl.textContent = 'Loading...';
       setAttachmentPreviewText('Loading...');
+      if (previewOpenBrowserEl) {
+        previewOpenBrowserEl.classList.add('hidden');
+      }
       if (previewOpenEl) {
         previewOpenEl.classList.remove('hidden');
         previewOpenEl.disabled = false;
@@ -4792,7 +4809,7 @@ async function showTaskDetail(taskId, opts = {}) {
         if (data.preview_type === 'image' && data.data_url) {
           setAttachmentPreviewImage(data.data_url, path);
         } else if (data.preview_error) {
-          setAttachmentPreviewText('Preview failed: ' + data.preview_error);
+          setAttachmentPreviewText(data.preview_error);
         } else {
           const text = String(data.content || '');
           if (isMarkdownPath(path)) {
@@ -4801,12 +4818,18 @@ async function showTaskDetail(taskId, opts = {}) {
             setAttachmentPreviewText(text);
           }
         }
+        if (previewOpenBrowserEl) {
+          previewOpenBrowserEl.classList.toggle('hidden', !(data.browser_openable && data.resolved_path));
+        }
         if (previewOpenEl && data.resolved_path) {
           previewOpenEl.classList.remove('hidden');
         }
       } catch (e) {
         previewPathEl.textContent = '(failed to resolve path)';
         setAttachmentPreviewText('Preview failed: ' + (e.message || e));
+        if (previewOpenBrowserEl) {
+          previewOpenBrowserEl.classList.add('hidden');
+        }
         if (previewOpenEl) {
           previewOpenEl.classList.remove('hidden');
           previewOpenEl.disabled = false;

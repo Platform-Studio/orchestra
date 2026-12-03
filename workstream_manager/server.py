@@ -552,13 +552,47 @@ _TEXT_PREVIEW_MIME_OVERRIDES = {
 }
 
 
-def _build_artifact_preview(resolved_path: str) -> dict:
-    mime_type, _ = mimetypes.guess_type(resolved_path)
-    ext = os.path.splitext(resolved_path)[1].lower()
+_BROWSER_OPENABLE_MIME_TYPES = {
+    "application/pdf",
+    "application/json",
+    "application/xml",
+    "application/xhtml+xml",
+    "application/javascript",
+}
+
+_BROWSER_OPENABLE_EXTENSIONS = {
+    ".pdf", ".html", ".htm", ".svg",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico",
+    ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac",
+    ".mp4", ".webm", ".ogv", ".mov",
+} | _TEXT_PREVIEW_EXTENSIONS
+
+_BROWSER_INLINE_TEXT_NATIVE_EXTENSIONS = {
+    ".html", ".htm", ".txt", ".json", ".xml", ".css", ".js", ".svg",
+}
+
+
+def _resolve_artifact_mime_type(file_path: str) -> tuple[str, str]:
+    mime_type, _ = mimetypes.guess_type(file_path)
+    ext = os.path.splitext(file_path)[1].lower()
     if ext in _TEXT_PREVIEW_MIME_OVERRIDES:
         mime_type = _TEXT_PREVIEW_MIME_OVERRIDES[ext]
     else:
         mime_type = mime_type or "application/octet-stream"
+    return mime_type, ext
+
+
+def _is_browser_openable(mime_type: str, ext: str) -> bool:
+    if ext in _BROWSER_OPENABLE_EXTENSIONS:
+        return True
+    if mime_type.startswith(("image/", "audio/", "video/", "text/")):
+        return True
+    return mime_type in _BROWSER_OPENABLE_MIME_TYPES
+
+
+def _build_artifact_preview(resolved_path: str) -> dict:
+    mime_type, ext = _resolve_artifact_mime_type(resolved_path)
+    browser_openable = _is_browser_openable(mime_type, ext)
 
     with open(resolved_path, "rb") as handle:
         raw = handle.read()
@@ -570,6 +604,7 @@ def _build_artifact_preview(resolved_path: str) -> dict:
             "content": None,
             "data_url": f"data:{mime_type};base64,{base64.b64encode(raw).decode('ascii')}",
             "preview_error": None,
+            "browser_openable": browser_openable,
         }
 
     if ext in _TEXT_PREVIEW_EXTENSIONS or (b"\x00" not in raw and mime_type.startswith("text/")):
@@ -579,6 +614,7 @@ def _build_artifact_preview(resolved_path: str) -> dict:
             "content": raw.decode("utf-8", errors="replace"),
             "data_url": None,
             "preview_error": None,
+            "browser_openable": browser_openable,
         }
 
     return {
@@ -587,6 +623,7 @@ def _build_artifact_preview(resolved_path: str) -> dict:
         "content": None,
         "data_url": None,
         "preview_error": f"Preview unavailable for {mime_type} files.",
+        "browser_openable": browser_openable,
     }
 
 
@@ -1197,6 +1234,7 @@ def handle_artifact(method, parts, params):
             "mime_type": preview["mime_type"],
             "data_url": preview["data_url"],
             "preview_error": preview["preview_error"],
+            "browser_openable": preview["browser_openable"],
         })
     if m == "open":
         path = params.get("path")
@@ -1274,15 +1312,52 @@ class Handler(SimpleHTTPRequestHandler):
             if hasattr(self, "_json_response"):
                 delattr(self, "_json_response")
 
-    def _send_binary_file(self, file_path: str) -> None:
+    def _send_binary_file(self, file_path: str, *, inline: bool = False) -> None:
         with open(file_path, "rb") as handle:
             raw = handle.read()
-        mime_type, _ = mimetypes.guess_type(file_path)
+        mime_type, ext = _resolve_artifact_mime_type(file_path)
+        if inline and ext in _TEXT_PREVIEW_EXTENSIONS and ext not in _BROWSER_INLINE_TEXT_NATIVE_EXTENSIONS:
+            content_type = "text/plain; charset=utf-8"
+        else:
+            content_type = mime_type or "application/octet-stream"
         self.send_response(200)
-        self.send_header("Content-Type", mime_type or "application/octet-stream")
+        self.send_header("Content-Type", content_type)
+        if inline:
+            filename = os.path.basename(file_path).replace('"', "").replace("\r", "").replace("\n", "")
+            self.send_header("Content-Disposition", f'inline; filename="{filename}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def _handle_artifact_raw(self, parsed) -> bool:
+        if parsed.path != "/api/artifact/raw":
+            return False
+        query = parse_qs(parsed.query, keep_blank_values=False)
+        params = {k: v[0] for k, v in query.items()}
+        path = params.get("path")
+        if not path:
+            self._send_json(400, json.dumps({
+                "status": "error", "message": "Missing required parameter: path", "code": "INVALID"
+            }))
+            return True
+        workstream_id = params.get("workstream_id") or None
+        try:
+            artifacts_root, relative_path = _resolve_artifact_root(
+                path,
+                workstream_id=workstream_id,
+            )
+            resolved_path = _validate_path(artifacts_root, relative_path)
+            if not os.path.exists(resolved_path):
+                raise FileNotFoundError(f"Artifact not found: {path}")
+            self._send_binary_file(resolved_path, inline=True)
+        except FileNotFoundError as e:
+            self._send_json(404, json.dumps({"status": "error", "message": str(e), "code": "NOT_FOUND"}))
+        except ValueError as e:
+            self._send_json(400, json.dumps({"status": "error", "message": str(e), "code": "INVALID"}))
+        except Exception as e:
+            self._send_json(500, json.dumps({"status": "error", "message": str(e), "code": "ERROR"}))
+        return True
 
     def _handle_audio(self, parsed) -> bool:
         if not parsed.path.startswith("/audio/"):
@@ -1364,9 +1439,11 @@ class Handler(SimpleHTTPRequestHandler):
         return True
 
     def do_GET(self):
+        parsed = urlparse(self.path)
+        if self._handle_artifact_raw(parsed):
+            return
         if self._handle_api("GET"):
             return
-        parsed = urlparse(self.path)
         if self._handle_audio(parsed):
             return
         if self._is_app_route(parsed.path):

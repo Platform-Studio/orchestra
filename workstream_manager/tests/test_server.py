@@ -542,6 +542,43 @@ class TestArtifactPreview:
         assert data["content"] is None
         assert data["data_url"] is None
         assert data["preview_error"] == "Preview unavailable for application/octet-stream files."
+        assert data["browser_openable"] is False
+
+    def test_artifact_read_marks_pdf_as_browser_openable(self, api):
+        pdf_bytes = b"%PDF-1.4\n%test\n"
+        with patch("workstream_manager.server._resolve_artifact_root", return_value=("/tmp/artifacts", "brief.pdf")), \
+             patch("workstream_manager.server._validate_path", return_value="/tmp/artifacts/brief.pdf"), \
+             patch("workstream_manager.server.os.path.exists", return_value=True), \
+             patch("workstream_manager.server.open", MagicMock()) as mock_open:
+            mock_open.return_value.__enter__.return_value.read.return_value = pdf_bytes
+
+            code, body = api.get("/api/artifact/read?path=brief.pdf&workstream_id=ws-1")
+
+        assert code == 200
+        data = body["data"]
+        assert data["preview_type"] == "unsupported"
+        assert data["mime_type"] == "application/pdf"
+        assert data["preview_error"] == "Preview unavailable for application/pdf files."
+        assert data["browser_openable"] is True
+
+    def test_artifact_raw_serves_pdf_inline(self, api):
+        pdf_bytes = b"%PDF-1.4\n%test\n"
+        with patch("workstream_manager.server._resolve_artifact_root", return_value=("/tmp/artifacts", "brief.pdf")), \
+             patch("workstream_manager.server._validate_path", return_value="/tmp/artifacts/brief.pdf"), \
+             patch("workstream_manager.server.os.path.exists", return_value=True), \
+             patch("workstream_manager.server.open", MagicMock()) as mock_open:
+            mock_open.return_value.__enter__.return_value.read.return_value = pdf_bytes
+
+            with urllib.request.urlopen(f"{api.base}/api/artifact/raw?path=brief.pdf&workstream_id=ws-1") as resp:
+                assert resp.status == 200
+                assert resp.headers.get("Content-Type") == "application/pdf"
+                assert resp.headers.get("Content-Disposition") == 'inline; filename="brief.pdf"'
+                assert resp.read() == pdf_bytes
+
+    def test_artifact_raw_missing_path_returns_400(self, api):
+        code, body = api.get("/api/artifact/raw")
+        assert code == 400
+        assert body["code"] == "INVALID"
 
     def test_runtime_error_returns_409(self, api):
         api.mocks["acquire_lock"].side_effect = RuntimeError("already locked")

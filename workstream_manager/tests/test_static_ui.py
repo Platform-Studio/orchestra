@@ -118,6 +118,21 @@ def test_modals_require_explicit_close_controls_instead_of_backdrop_clicks() -> 
     assert "if (e.key === 'Escape') {" in html
 
 
+def test_attachment_preview_supports_open_in_browser_and_plain_unavailable_message() -> None:
+    html = _index_html()
+
+    browser_btn = '<button id="attachment-preview-open-browser" class="attachment-open-link hidden" type="button">Open in Browser</button>'
+    vscode_btn = '<button id="attachment-preview-open" class="attachment-open-link hidden" type="button">Open in VS Code</button>'
+    close_btn = '<button id="attachment-preview-close" class="attachment-preview-close" type="button">Close</button>'
+
+    assert browser_btn in html
+    assert html.index(browser_btn) < html.index(vscode_btn) < html.index(close_btn)
+    assert "window.open('/api/artifact/raw' + qs, '_blank', 'noopener,noreferrer');" in html
+    assert "previewOpenBrowserEl.classList.toggle('hidden', !(data.browser_openable && data.resolved_path));" in html
+    assert "setAttachmentPreviewText(data.preview_error);" in html
+    assert "setAttachmentPreviewText('Preview failed: ' + data.preview_error);" not in html
+
+
 def test_triggers_modal_labels_state_task_selection_mode() -> None:
     html = _index_html()
 
