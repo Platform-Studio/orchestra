@@ -801,6 +801,33 @@ class TestWorkstream:
         assert code == 200
         assert body["data"]["agent_concurrency"] == {"default": 1}
 
+    def test_open_env_file_opens_hierarchy_env_in_vscode(self, api):
+        env_path = "/tmp/workspace/.orchestration/workstreams/ws-42/.env"
+        api.mocks["list_workstream_hierarchy_env"].return_value = [
+            {"id": "ws-42", "name": "Test WS", "kind": "workstream", "path": env_path, "env": {"FOO": "bar"}},
+        ]
+        with patch("workstream_manager.server.os.path.exists", return_value=True), \
+             patch("workstream_manager.server._open_file_in_vscode", return_value={"method": "code-cli"}) as open_file:
+            code, body = api.get(f"/api/workstream/open-env-file/ws-42?path={urllib.parse.quote(env_path)}")
+
+        assert code == 200
+        assert body["data"]["opened"] is True
+        assert body["data"]["path"] == env_path
+        open_file.assert_called_once_with(env_path)
+
+    def test_open_env_file_rejects_path_outside_hierarchy(self, api):
+        api.mocks["list_workstream_hierarchy_env"].return_value = [
+            {"id": "ws-42", "name": "Test WS", "kind": "workstream", "path": "/tmp/ws-42/.env", "env": {}},
+        ]
+        code, body = api.get("/api/workstream/open-env-file/ws-42?path=/etc/passwd")
+        assert code == 400
+        assert body["code"] == "INVALID"
+
+    def test_open_env_file_missing_path_returns_400(self, api):
+        code, body = api.get("/api/workstream/open-env-file/ws-42")
+        assert code == 400
+        assert body["code"] == "INVALID"
+
     def test_concurrency_get(self, api):
         ws = _fake_workstream(id="ws-42")
         api.mocks["read_workstream"].return_value = ws

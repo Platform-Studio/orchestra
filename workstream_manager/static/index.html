@@ -581,6 +581,10 @@ html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Sego
   font-size: 13px; transition: background 0.15s;
 }
 .board-header .context-btn:hover { background: rgba(255,255,255,0.14); }
+.board-header .context-btn-set {
+  background: rgba(56,139,253,0.2); color: #79c0ff;
+}
+.board-header .context-btn-set:hover { background: rgba(56,139,253,0.3); }
 .board-header .settings-btn {
   background: rgba(255,255,255,0.06); border: none; color: #c9d1d9;
   padding: 6px 14px; border-radius: 4px; cursor: pointer;
@@ -3411,7 +3415,9 @@ function renderBoardHeader(ws) {
     ? `<button class="trigger-btn${activeCount > 0 ? ' trigger-btn-active' : ''}" onclick="showTriggers()">${triggerLabel}</button>`
     : '';
   const infoBtn = `<button class="info-btn" onclick="showWorkstreamInfo()">Info</button>`;
-  const contextBtn = `<button class="context-btn" onclick="showWorkstreamContext()">Context</button>`;
+  const hasContext = Boolean(String(ws.context || '').trim());
+  const contextLabel = hasContext ? 'Context (set)' : 'Context (none)';
+  const contextBtn = `<button class="context-btn${hasContext ? ' context-btn-set' : ''}" onclick="showWorkstreamContext()">${contextLabel}</button>`;
   const settingsBtn = `<button class="settings-btn" onclick="showWorkstreamSettings()">Settings</button>`;
   header.innerHTML = `
     <h2>${esc(ws.name)}</h2>
@@ -4445,6 +4451,11 @@ async function showTaskDetail(taskId, opts = {}) {
 
   content.innerHTML = html;
 
+  content.querySelectorAll('.detail-description a[href]').forEach(link => {
+    link.setAttribute('target', '_blank');
+    link.setAttribute('rel', 'noopener noreferrer');
+  });
+
   const stateBtn = content.querySelector('.state-badge-btn');
   const stateMenuEl = content.querySelector('.state-menu');
   if (stateBtn && stateMenuEl && canChangeState) {
@@ -5080,9 +5091,13 @@ async function showWorkstreamInfo() {
         .sort()
         .map(k => `${k}=${envMap[k]}`)
         .join('\n');
+      const envPath = level.path || '';
+      const envActions = envPath
+        ? ` <button class="uid-copy-btn" type="button" data-open-env-file="${esc(encodeURIComponent(envPath))}" title="Open .env file in VSCode">Open in VSCode</button><button class="uid-copy-btn" type="button" data-copy-env-path="${esc(encodeURIComponent(envPath))}" title="Copy .env file path to clipboard">Copy path to clipboard</button>`
+        : '';
       html += `
         <div class="ws-env-section">
-          <div class="ws-env-title">${esc(level.name)} (${esc(level.id)})</div>
+          <div class="ws-env-title">${esc(level.name)} (${esc(level.id)})${envActions}</div>
           <pre class="ws-env-pre">${lines ? esc(lines) : '# empty .env'}</pre>
         </div>
       `;
@@ -5100,6 +5115,31 @@ async function showWorkstreamInfo() {
 
   html += `</div>`;
   content.innerHTML = html;
+
+  content.querySelectorAll('[data-open-env-file]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const envPath = decodeURIComponent(btn.dataset.openEnvFile || '');
+      if (!envPath) return;
+      btn.disabled = true;
+      try {
+        const qs = `?path=${encodeURIComponent(envPath)}`;
+        await api('workstream/open-env-file/' + encodeURIComponent(info.id) + qs);
+      } catch (e) {
+        alert('Open in VSCode failed: ' + (e.message || e));
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  content.querySelectorAll('[data-copy-env-path]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const envPath = decodeURIComponent(btn.dataset.copyEnvPath || '');
+      if (!envPath) return;
+      copyToClipboard(envPath, btn);
+    });
+  });
+
   modal.classList.remove('hidden');
 }
 
@@ -5202,7 +5242,7 @@ async function showWorkstreamContext() {
       </div>
     </div>
     <div class="ws-info-uid">${esc(data.name)} (${esc(data.id)})</div>
-    <div class="ws-context-note">This context is injected into agent runs as <strong>Workstream Operating Context</strong>. Use it for shared, transient guidance for this workstream.</div>
+    <div class="ws-context-note">This context is injected into agent runs as <strong>Workstream Operating Context</strong>. Use it for shared, transient guidance for this workstream. Ancestor workstream context will also be passed to agents.</div>
     <textarea id="workstream-context-textarea" class="ws-context-textarea" placeholder="Add shared operating guidance for this workstream...">${esc(workstreamContextDraft)}</textarea>
     <div class="ws-context-actions">
       <button class="ws-context-cancel" onclick="closeModal('workstream-context-modal')">Cancel</button>
@@ -5228,6 +5268,7 @@ async function saveWorkstreamContext() {
     workstreamContextDraft = String(updated.context || '');
     if (selectedWs && selectedWs.id === selectedWsId) {
       selectedWs.context = updated.context || null;
+      renderBoardHeader(selectedWs);
     }
     if (status) status.textContent = 'Saved.';
     setTimeout(() => closeModal('workstream-context-modal'), 250);

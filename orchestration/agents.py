@@ -2901,33 +2901,49 @@ def _read_task_attachments_for_prompt(task, base_dir: str, max_chars_per_attachm
     return "\n".join(lines)
 
 
-def _workstream_context_prompt_section(ws) -> str:
-    context = str(getattr(ws, "context", "") or "").strip()
-    if not context:
-        return ""
-    return "=== WORKSTREAM OPERATING CONTEXT ===\nThis inherited context applies to the current workstream and its tasks.\n\n" + context
-
-
-def _workstream_prompt_section(ws, base_dir: str) -> str:
+def _workstream_lineage(ws, base_dir: str) -> list:
     from .workstreams import list_workstreams
 
     workstreams_by_id = {
         workstream.id: workstream
         for workstream in list_workstreams(base_dir=base_dir)
     }
-    path = []
+    lineage = []
     current = ws
     seen = set()
     while current is not None:
         if current.id in seen:
             raise RuntimeError(f"Cycle detected in workstream hierarchy at {current.id}")
         seen.add(current.id)
-        path.append(current.name)
+        lineage.append(current)
         current = workstreams_by_id.get(current.parent_id) if current.parent_id else None
+    lineage.reverse()
+    return lineage
+
+
+def _workstream_context_prompt_section(ws, base_dir: str) -> str:
+    entries = []
+    for item in _workstream_lineage(ws, base_dir):
+        context = str(getattr(item, "context", "") or "").strip()
+        if not context:
+            continue
+        label = f"{item.name} (this workstream) context:" if item.id == ws.id else f"{item.name} context:"
+        entries.append(f"{label}\n{context}")
+    if not entries:
+        return ""
+    return (
+        "=== WORKSTREAM OPERATING CONTEXT ===\n"
+        "This inherited context applies to the current workstream and its tasks.\n\n"
+        + "\n\n".join(entries)
+    )
+
+
+def _workstream_prompt_section(ws, base_dir: str) -> str:
+    path = [item.name for item in _workstream_lineage(ws, base_dir)]
 
     lines = [
         "=== WORKSTREAM ===",
-        f"Path: {' > '.join(reversed(path))}",
+        f"Path: {' > '.join(path)}",
         f"ID: {ws.id} (ORCHESTRATION_AGENT_WORKSTREAM_ID)",
         "Task state machine:",
     ]
@@ -3196,7 +3212,7 @@ def run_agent(agent_name: str, task_ids: list = None, workstream_id: str = None,
         ]
         if ws:
             system_sections.append(_workstream_prompt_section(ws, base_dir))
-            context_section = _workstream_context_prompt_section(ws)
+            context_section = _workstream_context_prompt_section(ws, base_dir)
             if context_section:
                 system_sections.append(context_section)
         if workstream_id and agent_def.get("learning_enabled", True):

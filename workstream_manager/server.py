@@ -748,6 +748,31 @@ def handle_workstream(method, parts, params):
             "effective_env": effective,
             "env_hierarchy": levels,
         })
+    elif m == "open-env-file" and parts:
+        ws_id = parts[0]
+        requested_path = params.get("path")
+        if not requested_path:
+            return _err("Missing required parameter: path", code="INVALID")
+        levels = list_workstream_hierarchy_env(ws_id, base_dir=WORKSPACE_DIR)
+        requested_abs = os.path.abspath(requested_path)
+        allowed_paths = {
+            os.path.abspath(level["path"]): level["path"]
+            for level in levels
+            if level.get("path")
+        }
+        if requested_abs not in allowed_paths:
+            raise ValueError(f"Env file is not in workstream hierarchy: {requested_path}")
+        resolved_path = allowed_paths[requested_abs]
+        if not os.path.exists(resolved_path):
+            raise FileNotFoundError(f"Env file not found: {resolved_path}")
+        launch = _open_file_in_vscode(resolved_path)
+        return _ok({
+            "opened": True,
+            "workstream_id": ws_id,
+            "path": resolved_path,
+            "resolved_path": resolved_path,
+            "method": launch["method"],
+        })
     elif m == "find":
         wss = find_workstreams(params.get("query", ""), base_dir=WORKSPACE_DIR)
         return _ok([w.to_dict() for w in wss])

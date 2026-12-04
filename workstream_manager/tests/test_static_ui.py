@@ -133,6 +133,35 @@ def test_attachment_preview_supports_open_in_browser_and_plain_unavailable_messa
     assert "setAttachmentPreviewText('Preview failed: ' + data.preview_error);" not in html
 
 
+def test_workstream_info_env_hierarchy_has_vscode_and_copy_path_actions() -> None:
+    html = _index_html()
+
+    assert 'data-open-env-file="${esc(encodeURIComponent(envPath))}"' in html
+    assert '>Open in VSCode</button>' in html
+    assert 'data-copy-env-path="${esc(encodeURIComponent(envPath))}"' in html
+    assert '>Copy path to clipboard</button>' in html
+    assert "api('workstream/open-env-file/' + encodeURIComponent(info.id) + qs)" in html
+    assert 'copyToClipboard(envPath, btn);' in html
+
+
+def test_workstream_context_button_and_modal_note() -> None:
+    html = _index_html()
+
+    assert "const hasContext = Boolean(String(ws.context || '').trim());" in html
+    assert "const contextLabel = hasContext ? 'Context (set)' : 'Context (none)';" in html
+    assert 'class="context-btn${hasContext ? \' context-btn-set\' : \'\'}"' in html
+    assert "Ancestor workstream context will also be passed to agents." in html
+    assert "selectedWs.context = updated.context || null;\n      renderBoardHeader(selectedWs);" in html
+
+
+def test_task_description_links_open_in_new_tab() -> None:
+    html = _index_html()
+
+    assert "content.querySelectorAll('.detail-description a[href]').forEach(link => {" in html
+    assert "link.setAttribute('target', '_blank');" in html
+    assert "link.setAttribute('rel', 'noopener noreferrer');" in html
+
+
 def test_triggers_modal_labels_state_task_selection_mode() -> None:
     html = _index_html()
 

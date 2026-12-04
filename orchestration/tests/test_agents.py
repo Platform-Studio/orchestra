@@ -1156,10 +1156,71 @@ def test_run_agent_injects_workstream_context(mock_popen, mock_which, workspace)
     assert f"ID: {ws.id} (ORCHESTRATION_AGENT_WORKSTREAM_ID)" in system_prompt
     assert "Task state machine:" in system_prompt
     assert "=== WORKSTREAM OPERATING CONTEXT ===" in system_prompt
-    assert "Use message variant B" in system_prompt
+    assert "Product Development (this workstream) context:\nUse message variant B" in system_prompt
+    assert "Platform context:" not in system_prompt
     assert system_prompt.index("=== RUNTIME CONTEXT ===") < system_prompt.index("=== WORKSTREAM ===")
     assert system_prompt.index("=== WORKSTREAM ===") < system_prompt.index("=== WORKSTREAM OPERATING CONTEXT ===")
     assert system_prompt.index("=== WORKSTREAM OPERATING CONTEXT ===") < system_prompt.index("You are a test agent.")
+
+
+@patch("orchestration.agents.shutil.which", return_value="/usr/bin/claude")
+@patch("orchestration.agents.subprocess.Popen", return_value=_FakeProc())
+def test_run_agent_injects_ancestor_workstream_context_root_down(mock_popen, mock_which, workspace):
+    platform = create_workstream(
+        name="Platform",
+        context="Platform-wide rule",
+        base_dir=workspace,
+    )
+    stage = create_workstream(name="Stage 3", parent_id=platform.id, base_dir=workspace)
+    product = create_workstream(
+        name="VibeSold",
+        context="VibeSold product context",
+        parent_id=stage.id,
+        base_dir=workspace,
+    )
+    ws = create_workstream(
+        name="Product Development",
+        context="Use message variant B",
+        parent_id=product.id,
+        base_dir=workspace,
+    )
+
+    run_agent("test_agent", workstream_id=ws.id, base_dir=workspace)
+
+    cmd = mock_popen.call_args.args[0]
+    system_prompt = cmd[cmd.index("--append-system-prompt") + 1]
+    expected = (
+        "=== WORKSTREAM OPERATING CONTEXT ===\n"
+        "This inherited context applies to the current workstream and its tasks.\n\n"
+        "Platform context:\nPlatform-wide rule\n\n"
+        "VibeSold context:\nVibeSold product context\n\n"
+        "Product Development (this workstream) context:\nUse message variant B"
+    )
+    assert expected in system_prompt
+    assert "Stage 3 context:" not in system_prompt
+
+
+@patch("orchestration.agents.shutil.which", return_value="/usr/bin/claude")
+@patch("orchestration.agents.subprocess.Popen", return_value=_FakeProc())
+def test_run_agent_injects_ancestor_context_when_child_has_none(mock_popen, mock_which, workspace):
+    parent = create_workstream(
+        name="Parent WS",
+        context="Parent operating context",
+        base_dir=workspace,
+    )
+    child = create_workstream(name="Child WS", parent_id=parent.id, base_dir=workspace)
+
+    run_agent("test_agent", workstream_id=child.id, base_dir=workspace)
+
+    cmd = mock_popen.call_args.args[0]
+    system_prompt = cmd[cmd.index("--append-system-prompt") + 1]
+    expected = (
+        "=== WORKSTREAM OPERATING CONTEXT ===\n"
+        "This inherited context applies to the current workstream and its tasks.\n\n"
+        "Parent WS context:\nParent operating context"
+    )
+    assert expected in system_prompt
+    assert "Child WS (this workstream) context:" not in system_prompt
 
 
 @patch("orchestration.agents.shutil.which", return_value="/usr/bin/claude")
